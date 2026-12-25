@@ -1,0 +1,40 @@
+name: Phát hành
+on:
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+concurrency: phat-hanh
+jobs:
+  phat-hanh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Lấy bản mới từ trang chính, kiểm tra mã SHA-256 rồi đăng
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: python
+        run: |
+          import hashlib, json, re, subprocess, sys, urllib.request
+          S = 'https://haukyanh.phamvanduc.io.vn'
+          mo = lambda u: urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'HauKyAnh-PhatHanh/1'}), timeout=120)
+          r = mo(S + '/api/cap-nhat?ban=0&thu=1')
+          if r.status != 200:
+              sys.exit(print('Trang chính chưa có bản nào'))
+          b = json.loads(json.loads(r.read())['noi_dung']); v = b['ban']
+          if not re.fullmatch(r'\d+(\.\d+){1,2}', v) or [int(x) for x in v.split('.')] < [0, 5]:
+              sys.exit(print('Chưa có bản cần đăng, đang là', v))
+          if subprocess.run(['gh', 'release', 'view', 'v' + v], capture_output=True).returncode == 0:
+              sys.exit(print('Đã đăng rồi:', v))
+          f = []
+          for t in b['tep'].values():
+              assert re.fullmatch(r'HauKyAnh_[\w.]+', t['ten'])
+              d = mo(f"{S}/tai-ve/{v}/{t['ten']}").read()
+              assert len(d) == t['co'] and hashlib.sha256(d).hexdigest() == t['sha256'], 'File sai: ' + t['ten']
+              open(t['ten'], 'wb').write(d); f.append(t['ten'])
+          n = '\n'.join('- ' + x for x in b['ghi_chu']) + '\n\nTải và hướng dẫn: ' + S + '\n\n' + '\n'.join(f"`{t['ten']}` SHA-256: `{t['sha256']}`" for t in b['tep'].values())
+          subprocess.run(['gh', 'release', 'create', 'v' + v, *f, '--title', 'Hậu kỳ ảnh ' + v, '--notes', n], check=True)
